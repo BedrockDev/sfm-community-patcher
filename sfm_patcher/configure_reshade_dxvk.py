@@ -35,10 +35,10 @@ from lib.binary_patch import (  # noqa: E402
     restore_backup,
     write_all,
 )
-from step01_dxvk_loadlibrary import (  # noqa: E402
-    NEW_STRING,
-    OLD_STRING,
-    PRIMARY_DLL,
+from lib.step_runner import (  # noqa: E402
+    DXVK_NEW_STRING as NEW_STRING,
+    DXVK_OLD_STRING as OLD_STRING,
+    DXVK_PRIMARY_DLL as PRIMARY_DLL,
 )
 
 # DXVK copy in bin (same name as old patcher convention)
@@ -133,12 +133,18 @@ def configure_reshade_ini(ini_path: str, proxy_dll: str, dry_run: bool) -> None:
 
 
 def plan_revert_to_d3d9(data: bytes) -> list[tuple[int, bytes, bytes]]:
+    """Обратная замена 12 -> 8 байт с возвратом нулевого паддинга.
+
+    Движок замен не умеет уменьшать файл, поэтому пишем 8 байт строки
+    и 4 нуля поверх бывшего хвоста — длина остаётся прежней.
+    """
+    padded_old = OLD_STRING + b"\x00" * (len(NEW_STRING) - len(OLD_STRING))
     patches: list[tuple[int, bytes, bytes]] = []
     for offset in find_all(data, NEW_STRING):
         if data[offset : offset + len(OLD_STRING)] == OLD_STRING:
             log(f"  [skip] 0x{offset:X}: already d3d9.dll")
             continue
-        patches.append((offset, NEW_STRING, OLD_STRING))
+        patches.append((offset, NEW_STRING, padded_old))
     return patches
 
 

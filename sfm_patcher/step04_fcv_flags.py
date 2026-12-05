@@ -1,19 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-ШАГ 4 — доступ к ConVar / ConCommand с флагом FCVAR_CHEAT.
+ШАГ 4 — доступ к ConVar / ConCommand с флагом FCVAR_CHEAT (engine.dll).
 
-В этой сборке SFM найдена одна ключевая проверка:
-  test dword ptr [esi+0Ch], 4000h  (FCVAR_CHEAT)
-  je ...
-
-Патч заменяет блок на mov eax, 1; jmp (всегда «разрешено»).
-
-Полное снятие FCVAR_DEVELOPMENTONLY в этой DLL отдельной сигнатурой
-не найдено — при необходимости добавим после анализа другой версии.
+Патч заменяет проверку test dword ptr [esi+0Ch], 4000h на mov eax,1; jmp
+(всегда «разрешено»).
 
 Использование:
-    py -3 sfm_patcher\\step04_fcv_flags.py
+    py -3 sfm_patcher\\step04_fcv_flags.py [--bin-dir ...]
     py -3 sfm_patcher\\step04_fcv_flags.py --dry-run
+    py -3 sfm_patcher\\step04_fcv_flags.py --restore
 """
 
 from __future__ import annotations
@@ -26,21 +21,10 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from lib.apply_patches import apply_planned_patches, plan_signature_patches  # noqa: E402
-from lib.binary_patch import (  # noqa: E402
-    PatchError,
-    ensure_backup,
-    restore_backup,
-    ensure_file_exists,
-    fail,
-    log,
-    read_all,
-    resolve_bin_dir,
-    write_all,
-)
-from lib.patch_defs import FCVAR_PATCHES  # noqa: E402
+from lib.binary_patch import PatchError, fail, resolve_bin_dir  # noqa: E402
+from lib.step_runner import restore_step, run_step  # noqa: E402
 
-TARGET = "engine.dll"
+STEP_ID = "fcv_flags"
 
 
 def main() -> None:
@@ -51,36 +35,19 @@ def main() -> None:
     args = parser.parse_args()
 
     bin_dir = os.path.abspath(args.bin_dir or resolve_bin_dir(_SCRIPT_DIR))
-    target = os.path.join(bin_dir, TARGET)
-    ensure_file_exists(target)
 
     if args.restore:
-        if restore_backup(target):
-            log(f"Restored: {target}")
-        else:
-            fail(f"No backup in bin\\backups\\ for {TARGET}")
+        restore_step(STEP_ID, bin_dir)
         return
 
-    data = read_all(target)
-    planned = plan_signature_patches(data, FCVAR_PATCHES)
-
-    log(f"File: {target}")
-    if not planned:
-        log("No changes (patch already applied or signature not found).")
-        return
-
-    for off, old_b, new_b, pid in planned:
-        log(f"  [{pid}] 0x{off:08X}")
-
-    if args.dry_run:
-        log("(dry-run)")
-        return
-
-    ensure_backup(target)
-    buf = bytearray(data)
-    apply_planned_patches(buf, planned)
-    write_all(target, bytes(buf))
-    log("Done. You may still need 'sv_cheats 1' in the console for some cheat commands.")
+    res = run_step(STEP_ID, bin_dir, dry_run=args.dry_run)
+    if res.status == "error":
+        fail(res.message)
+    if not args.dry_run:
+        print(
+            "Done. You may still need 'sv_cheats 1' in the console for some commands.",
+            flush=True,
+        )
 
 
 if __name__ == "__main__":

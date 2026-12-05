@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
-"""Описания сигнатурных патчей для конкретной сборки SFM (engine.dll)."""
+"""Signature patch definitions for the current SFM build.
+
+Targets: game/bin/engine.dll, game/bin/vstdlib.dll and
+game/bin/tools/ifm.dll (SFM shadowed-lights limit).
+"""
 
 from __future__ import annotations
 
@@ -21,47 +25,91 @@ class SignaturePatch:
     anchor_window: int = 0x8000
 
 
-# --- Шаг 2: Hunk overflow ---------------------------------------------------
+# --- Step 2: Hunk overflow ----------------------------------------------------
 
 HUNK_PATCHES: list[SignaturePatch] = [
     SignaturePatch(
         patch_id="hunk_map_cap_512mb_to_2gb",
-        description="Лимит hunk при загрузке карты: cmp eax, 512MB → 2GB",
+        description="Map-load hunk cap: cmp eax, 512MB -> 2GB",
         old=bytes.fromhex("3D 00 00 00 20"),
         new=bytes.fromhex("3D 00 00 00 80"),
         max_occurrences=1,
     ),
     SignaturePatch(
         patch_id="hunk_init_defaults",
-        description="Стартовый hunk: push 32MB + mov 48MB → push 256MB + mov 256MB",
+        description="Initial hunk: push 32MB + mov 48MB -> push 256MB + mov 256MB",
         old=bytes.fromhex("68 00 00 00 02 68 00 00 01 00 BE 00 00 00 03"),
         new=bytes.fromhex("68 00 00 00 10 68 00 00 01 00 BE 00 00 00 10"),
         max_occurrences=1,
     ),
     SignaturePatch(
         patch_id="hunk_low_reserve_40mb_to_256mb",
-        description="Минимальный резерв hunk: cmp esi, 40MB → 256MB",
+        description="Minimum hunk reserve: cmp esi, 40MB -> 256MB",
         old=bytes.fromhex("81 FE 00 00 80 02 7F 07 BE"),
         new=bytes.fromhex("81 FE 00 00 00 10 7F 07 BE"),
         max_occurrences=1,
     ),
 ]
 
-# --- Шаг 3: CUtlRBTree overflow ---------------------------------------------
+# --- Step 3: CUtlRBTree overflow ----------------------------------------------
 
 RBTREE_PATCHES: list[SignaturePatch] = [
     SignaturePatch(
         patch_id="rbtree_16bit_index_mask",
-        description="Снять 16-битную маску индекса: and ecx, 0xFFFF → and ecx, 0x7FFFFFFF",
+        description="Clear 16-bit index mask: and ecx, 0xFFFF -> and ecx, 0x7FFFFFFF",
         old=bytes.fromhex("81 E1 FF FF 00 00 66 89 4D FE"),
         new=bytes.fromhex("81 E1 FF FF FF 7F 66 89 4D FE"),
-        max_occurrences=64,  # 24+ в engine.dll
+        max_occurrences=64,  # 24+ in engine.dll
     ),
 ]
 
-# --- Шаг 4: ConVar / ConCommand flags ---------------------------------------
+# --- Step 9: Shadowed lights limit (bin/tools/ifm.dll) ------------------------
+#
+# Verified against the current SFM build by scripts/scan_shadowed_lights.py:
+# the only xref to the string "Too many shadowed lights! (%d > %d)" is
+# preceded by the counted-lights check:
+#   83 F8 08    cmp eax, 8          ; shadowed light count vs limit
+#   7E 2C       jle   skip_warning
+#   6A 08       push  8             ; the limit shown in the warning text
+# Both immediates are replaced with the configured limit so the check and the
+# message stay consistent. The pattern is unique in ifm.dll (one occurrence).
 
-# --- Шаг 5: KeyValues string table (vstdlib.dll) -----------------------------
+SHADOWED_LIGHTS_PATTERN = bytes.fromhex("83 F8 08 7E 2C 6A 08")
+SHADOWED_LIGHTS_DEFAULT_LIMIT = 70
+SHADOWED_LIGHTS_MIN_LIMIT = 9
+SHADOWED_LIGHTS_MAX_LIMIT = 127  # cmp imm8 is sign-extended; >127 would flip jle
+
+
+def shadowed_lights_patches(limit: int = SHADOWED_LIGHTS_DEFAULT_LIMIT) -> list[SignaturePatch]:
+    """Signature patches raising the ifm.dll shadowed-lights limit to `limit`."""
+    try:
+        value = int(limit)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"shadowed lights limit must be an integer: {limit!r}") from exc
+    if not SHADOWED_LIGHTS_MIN_LIMIT <= value <= SHADOWED_LIGHTS_MAX_LIMIT:
+        raise ValueError(
+            f"shadowed lights limit must be in [{SHADOWED_LIGHTS_MIN_LIMIT}, "
+            f"{SHADOWED_LIGHTS_MAX_LIMIT}], got {value}"
+        )
+    imm = bytes([value])
+    return [
+        SignaturePatch(
+            patch_id=f"shadowed_lights_limit_{value}",
+            description=f"Shadowed lights limit: 8 -> {value} (ifm.dll)",
+            old=SHADOWED_LIGHTS_PATTERN,
+            new=(
+                b"\x83\xF8" + imm
+                + b"\x7E\x2C\x6A" + imm
+            ),
+            max_occurrences=1,
+        ),
+    ]
+
+
+SHADOWED_LIGHTS_PATCHES = shadowed_lights_patches()
+
+# --- Step 4: ConVar / ConCommand flags ----------------------------------------
+# --- Step 5: KeyValues string table (vstdlib.dll) ------------------------------
 
 KEYVALUE_STRING_PATCHES: list[SignaturePatch] = [
     SignaturePatch(
@@ -76,7 +124,7 @@ KEYVALUE_STRING_PATCHES: list[SignaturePatch] = [
     ),
 ]
 
-# --- Шаг 6: Map brush limit (engine.dll) ------------------------------------
+# --- Step 6: Map brush limit (engine.dll) -------------------------------------
 
 MAP_BRUSH_PATCHES: list[SignaturePatch] = [
     SignaturePatch(
@@ -88,7 +136,7 @@ MAP_BRUSH_PATCHES: list[SignaturePatch] = [
     ),
 ]
 
-# --- Шаг 7: Map plane limit (engine.dll) ------------------------------------
+# --- Step 8: Edict limit (engine.dll, experimental) ---------------------------
 
 EDICT_PATCHES: list[SignaturePatch] = [
     # 4096 — safe: init + side malloc only (no cmp/mov hard-patches)
@@ -122,7 +170,7 @@ EDICT_PATCHES: list[SignaturePatch] = [
     ),
 ]
 
-# --- Шаг 7: Map plane limit (engine.dll) ------------------------------------
+# --- Step 7: Map plane limit (engine.dll) -------------------------------------
 
 MAP_PLANE_PATCHES: list[SignaturePatch] = [
     SignaturePatch(
@@ -141,12 +189,12 @@ MAP_PLANE_PATCHES: list[SignaturePatch] = [
     ),
 ]
 
-# --- Шаг 4: ConVar / ConCommand flags ---------------------------------------
+# --- Step 4: ConVar / ConCommand flags ----------------------------------------
 
 FCVAR_PATCHES: list[SignaturePatch] = [
     SignaturePatch(
         patch_id="fcvar_cheat_access_check",
-        description="Обход проверки FCVAR_CHEAT (test [esi+0xC], 0x4000 → всегда разрешено)",
+        description="Bypass FCVAR_CHEAT access check (test [esi+0xC], 0x4000 -> always allowed)",
         old=bytes.fromhex("F7 46 0C 00 40 00 00 74 14"),
         new=bytes.fromhex("B8 01 00 00 00 EB 18 90 90"),
         max_occurrences=1,

@@ -66,6 +66,17 @@ def _check_patches(bin_dir: str) -> list[str]:
                     applied.append("KeyValues")
         except Exception:
             pass
+    ifm = os.path.join(bin_dir, "tools", "ifm.dll")
+    if os.path.isfile(ifm):
+        try:
+            with open(ifm, "rb") as f:
+                data = f.read()
+            if b"\x83\xF8\x08\x7E\x2C\x6A\x08" in data:
+                applied.append("ShadowedLights=8")
+            else:
+                applied.append("ShadowedLights=patched")
+        except Exception:
+            pass
     return applied
 
 
@@ -100,7 +111,13 @@ class BugReportWindow:
         self.win.title("Bug Report")
         self.win.configure(bg=BG)
         self.win.resizable(False, False)
-        self.win.grab_set()
+        # build while hidden, grab only after mapping — grabbing an empty
+        # Toplevel could leave it unpainted in frozen builds
+        self.win.withdraw()
+        try:
+            self.win.transient(parent)
+        except tk.TclError:
+            pass
         self.win.geometry("450x480")
 
         self._game_dir = game_dir
@@ -112,6 +129,12 @@ class BugReportWindow:
         x = (self.win.winfo_screenwidth() // 2) - (w // 2)
         y = (self.win.winfo_screenheight() // 2) - (h // 2)
         self.win.geometry(f"{w}x{h}+{x}+{y}")
+        self.win.deiconify()
+        try:
+            self.win.focus_force()
+            self.win.grab_set()
+        except tk.TclError:
+            pass
 
     def _build(self) -> None:
         root = tk.Frame(self.win, bg=BG, padx=24, pady=16)
@@ -191,7 +214,7 @@ class BugReportWindow:
         body = desc + "\n\n---\n\n" + diag
 
         params = urllib.parse.urlencode({
-            "subject": "[SFM Patcher v3.2] Bug Report",
+            "subject": "[SFM Patcher v4.0] Bug Report",
             "body": body,
         })
         webbrowser.open("mailto:" + BUG_EMAIL + "?" + params)

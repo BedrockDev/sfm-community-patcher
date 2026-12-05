@@ -27,9 +27,12 @@ class DiagInfo:
     engine_dll_size: int = 0
     vstdlib_dll_size: int = 0
     shaderapi_dll_size: int = 0
+    ifm_dll_size: int = 0
     backups_exist: bool = False
     reshade_ini_exists: bool = False
     proxy_configured: bool = False
+    shadowed_lights: str = ""
+    performance_applied: bool = False
     errors: list[str] = field(default_factory=list)
 
 
@@ -110,6 +113,26 @@ def _check_patches(bin_dir: str) -> list[str]:
     return applied
 
 
+def shadowed_lights_state(game_dir: str) -> str:
+    """Report the ifm.dll shadowed-lights limit (8 = unpatched)."""
+    import re
+
+    path = os.path.join(game_dir, "bin", "tools", "ifm.dll")
+    if not os.path.isfile(path):
+        return "ifm.dll not found"
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as exc:
+        return f"unreadable: {exc}"
+    if b"\x83\xF8\x08\x7E\x2C\x6A\x08" in data:
+        return "limit 8 (unpatched)"
+    m = re.search(rb"\x83\xF8([\x09-\x7F])\x7E\x2C\x6A([\x00-\xFF])", data)
+    if m and m.group(1) == m.group(2):
+        return f"limit {m.group(1)[0]} (patched)"
+    return "pattern not found (different ifm.dll build?)"
+
+
 def collect_diagnostics(game_dir: str = "") -> DiagInfo:
     info = DiagInfo()
 
@@ -140,6 +163,7 @@ def collect_diagnostics(game_dir: str = "") -> DiagInfo:
         vstdlib = os.path.join(bin_dir, "vstdlib.dll")
         shaderapi = os.path.join(bin_dir, "shaderapidx9.dll")
 
+        ifm = os.path.join(bin_dir, "tools", "ifm.dll")
         try:
             if os.path.isfile(engine):
                 info.engine_dll_size = os.path.getsize(engine)
@@ -147,6 +171,8 @@ def collect_diagnostics(game_dir: str = "") -> DiagInfo:
                 info.vstdlib_dll_size = os.path.getsize(vstdlib)
             if os.path.isfile(shaderapi):
                 info.shaderapi_dll_size = os.path.getsize(shaderapi)
+            if os.path.isfile(ifm):
+                info.ifm_dll_size = os.path.getsize(ifm)
         except Exception:
             pass
 
@@ -175,6 +201,15 @@ def collect_diagnostics(game_dir: str = "") -> DiagInfo:
             info.patches_applied = _check_patches(bin_dir)
         except Exception:
             info.patches_applied = []
+        try:
+            info.shadowed_lights = shadowed_lights_state(game_dir)
+        except Exception:
+            info.shadowed_lights = "unknown"
+        try:
+            from .performance import is_applied as perf_is_applied
+            info.performance_applied = perf_is_applied(game_dir)
+        except Exception:
+            info.performance_applied = False
 
         reshade_log = os.path.join(bin_dir, "ReShade.log")
         if os.path.isfile(reshade_log):
@@ -199,7 +234,7 @@ def collect_diagnostics(game_dir: str = "") -> DiagInfo:
 
 def format_diagnostics(info: DiagInfo) -> str:
     lines = [
-        "=== SFM Community Patcher v3.2 ===",
+        "=== SFM Community Patcher v4.0 ===",
         "",
         f"OS: {info.os_version}",
         f"GPU: {info.gpu_name}",
@@ -210,6 +245,10 @@ def format_diagnostics(info: DiagInfo) -> str:
         f"engine.dll size: {info.engine_dll_size}",
         f"vstdlib.dll size: {info.vstdlib_dll_size}",
         f"shaderapidx9.dll size: {info.shaderapi_dll_size}",
+        f"ifm.dll size: {info.ifm_dll_size}",
+        "",
+        f"Shadowed lights: {info.shadowed_lights or 'unknown'}",
+        f"Performance preset: {'Applied' if info.performance_applied else 'Not applied'}",
         "",
         f"DXVK installed: {info.dxvk_installed}",
         f"ReShade installed: {info.reshade_installed}",

@@ -145,7 +145,13 @@ def apply_replacements(
 ) -> int:
     """
     replacements: (offset, old_bytes, new_bytes).
-  Возвращает число применённых замен.
+    Возвращает число применённых замен.
+
+    Размер буфера (а значит и PE-файла) не меняется никогда:
+      * new == old        — обычная замена;
+      * new длиннее old   — только если «лишние» байты в файле уже нули
+                            (паддинг); замена пишется поверх паддинга;
+      * new короче old    — запрещено (для отката используется бэкап).
     """
     count = 0
     for offset, old_b, new_b in replacements:
@@ -154,7 +160,22 @@ def apply_replacements(
                 f"Offset 0x{offset:X}: expected {old_b!r}, "
                 f"found {bytes(data[offset : offset + len(old_b)])!r}"
             )
-        data[offset : offset + len(new_b)] = new_b
+        if len(new_b) == len(old_b):
+            data[offset : offset + len(old_b)] = new_b
+        elif len(new_b) > len(old_b):
+            extra = len(new_b) - len(old_b)
+            padding = data[offset + len(old_b) : offset + len(new_b)]
+            if len(padding) != extra or any(padding):
+                raise PatchError(
+                    f"Offset 0x{offset:X}: expansion by {extra} byte(s) "
+                    "requires zero padding in the target file"
+                )
+            data[offset : offset + len(new_b)] = new_b
+        else:
+            raise PatchError(
+                f"Offset 0x{offset:X}: shrinking replacement is not supported "
+                "(restore from bin\\backups\\ instead)"
+            )
         count += 1
     return count
 

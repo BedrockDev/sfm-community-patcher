@@ -2,16 +2,16 @@
 """
 ШАГ 3 — CUtlRBTree overflow (engine.dll).
 
-Ошибка в SFM: «CUtlRBTree overflow!» (не «CUtlRBTree: overflow error» из старого ТЗ).
-
-Снимает 16-битную маску индекса (and ecx, 0xFFFF → and ecx, 0x7FFFFFFF)
+Ошибка в SFM: «CUtlRBTree overflow!»
+Снимает 16-битную маску индекса (and ecx, 0xFFFF -> and ecx, 0x7FFFFFFF)
 во всех шаблонах Insert, привязанных к этой строке.
 
 В sfm.exe этой строки нет — патчится только engine.dll.
 
 Использование:
-    py -3 sfm_patcher\\step03_rbtree_overflow.py
+    py -3 sfm_patcher\\step03_rbtree_overflow.py [--bin-dir ...]
     py -3 sfm_patcher\\step03_rbtree_overflow.py --dry-run
+    py -3 sfm_patcher\\step03_rbtree_overflow.py --restore
 """
 
 from __future__ import annotations
@@ -24,49 +24,10 @@ _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from lib.apply_patches import apply_planned_patches, plan_signature_patches  # noqa: E402
-from lib.binary_patch import (  # noqa: E402
-    PatchError,
-    ensure_backup,
-    restore_backup,
-    ensure_file_exists,
-    fail,
-    log,
-    read_all,
-    resolve_bin_dir,
-    write_all,
-)
-from lib.patch_defs import RBTREE_PATCHES  # noqa: E402
+from lib.binary_patch import PatchError, fail, resolve_bin_dir  # noqa: E402
+from lib.step_runner import restore_step, run_step  # noqa: E402
 
-TARGET = "engine.dll"
-ERROR_STRING = b"CUtlRBTree overflow!"
-
-
-def patch_file(path: str, dry_run: bool) -> int:
-    ensure_file_exists(path)
-    data = read_all(path)
-    if ERROR_STRING not in data:
-        log(f"  Skip {os.path.basename(path)}: RBTree error string not found")
-        return 0
-
-    planned = plan_signature_patches(data, RBTREE_PATCHES)
-    if not planned:
-        log(f"  {os.path.basename(path)}: no changes (already patched?)")
-        return 0
-
-    log(f"\n=== {os.path.basename(path)} ===")
-    for off, old_b, new_b, pid in planned:
-        log(f"  0x{off:08X} [{pid}]")
-
-    if dry_run:
-        return len(planned)
-
-    ensure_backup(path)
-    buf = bytearray(data)
-    n = apply_planned_patches(buf, planned)
-    write_all(path, bytes(buf))
-    log(f"  Applied: {n}")
-    return n
+STEP_ID = "rbtree_overflow"
 
 
 def main() -> None:
@@ -77,20 +38,14 @@ def main() -> None:
     args = parser.parse_args()
 
     bin_dir = os.path.abspath(args.bin_dir or resolve_bin_dir(_SCRIPT_DIR))
-    engine = os.path.join(bin_dir, TARGET)
 
     if args.restore:
-        if restore_backup(engine):
-            log(f"Restored: {engine}")
-        else:
-            log(f"No backup in bin\\backups\\ for {TARGET}")
+        restore_step(STEP_ID, bin_dir)
         return
 
-    total = patch_file(engine, args.dry_run)
-    if total == 0 and not args.dry_run:
-        log("No patches applied.")
-    elif not args.dry_run:
-        log(f"\nTotal replacements in engine.dll: {total}")
+    res = run_step(STEP_ID, bin_dir, dry_run=args.dry_run)
+    if res.status == "error":
+        fail(res.message)
 
 
 if __name__ == "__main__":

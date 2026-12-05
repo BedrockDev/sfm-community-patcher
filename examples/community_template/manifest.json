@@ -1,0 +1,28 @@
+{
+  "format": "sfmptex",
+  "format_version": 1,
+  "id": "com.example.shadow-lights",
+  "name": "Shadowed Lights 64",
+  "version": "1.0.0",
+  "author": "your_nickname",
+  "homepage": "https://github.com/yourname/your-repo",
+  "description": "Raises shadowed light limit 8 -> 64 for client.dll and ifm.dll",
+  "min_patcher_version": "4.0.0",
+  "targets": [
+    { "file": "game/tf/bin/client.dll" },
+    { "file": "game/bin/tools/ifm.dll" }
+  ],
+  "actions": [
+    {
+      "type": "bytes", "file": "game/bin/tools/ifm.dll", "id": "ifm-cmp",
+      "find": "83 F8 08 7E 0F",
+      "replace": "83 F8 40 7E 0F",
+      "max": 1,
+      "description": "example: cmp eax,8 -> cmp eax,64 (len(find) == len(replace))"
+    },
+    {
+      "type": "ini", "file": "ReShade.ini", "section": "[PROXY]",
+      "key": "ProxyLibrary", "value": "d3d9_vlk.dll"
+    }
+  ]
+}

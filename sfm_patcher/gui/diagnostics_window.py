@@ -67,7 +67,7 @@ def _check_patches(bin_dir: str) -> list[str]:
 
 
 def _collect(game_dir: str) -> str:
-    lines = ["=== SFM Community Patcher v3.0 ===", ""]
+    lines = ["=== SFM Community Patcher v4.0 ===", ""]
 
     lines.append("OS: " + platform.system() + " " + platform.release())
     lines.append("Python: " + ("bundled" if getattr(sys, "frozen", False) else sys.version.split()[0]))
@@ -127,7 +127,7 @@ class DiagnosticsWindow:
 
         self._game_dir = game_dir
 
-        header = tk.Frame(self.win, bg=BG, padx=12, pady=(12, 0))
+        header = tk.Frame(self.win, bg=BG, padx=12, pady=12)
         header.pack(fill=tk.X)
 
         tk.Label(
